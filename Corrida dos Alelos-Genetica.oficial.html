@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Corrida dos Alelos - Mobile</title>
+<style>
+  :root { --hud-shadow:1px 1px 3px rgba(0,0,0,0.7); }
+  html, body {
+    height:100%;
+    margin:0;
+    background:#000;
+    font-family:Arial,sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    touch-action:none;
+    overscroll-behavior:none;
+  }
+
+  #game {
+    display:block;
+    width:100vw;
+    height:72vh;
+    background: linear-gradient(#87CEEB,#E0F7FA);
+  }
+
+  #hud {
+    text-align:center;
+    color:#fff;
+    margin:6px 0 8px 0;
+    font-size:clamp(13px,3.2vw,18px);
+    text-shadow: var(--hud-shadow);
+  }
+
+  #touchControls {
+    position:fixed;
+    bottom:10px;
+    width:100%;
+    display:flex;
+    justify-content:center;
+    pointer-events:none;
+  }
+
+  #jumpBtn {
+    pointer-events:auto;
+    padding:16px 48px;
+    font-size:clamp(16px,4.5vw,26px);
+    border:none;
+    border-radius:16px;
+    background:linear-gradient(#00BFFF,#006BB3);
+    color:white;
+    box-shadow:0 6px 14px rgba(0,0,0,0.5);
+    -webkit-user-select:none;
+  }
+
+  #tutorial {
+    position:fixed;
+    inset:0;
+    background:rgba(0,0,0,0.92);
+    color:white;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    z-index:50;
+    padding:18px;
+    text-align:center;
+  }
+
+  #tutorial .card {
+    max-width:720px;
+    width:92%;
+  }
+
+  #startBtn {
+    margin-top:16px;
+    padding:12px 28px;
+    border-radius:12px;
+    border:none;
+    background:#00BFFF;
+    color:white;
+    font-size:18px;
+  }
+
+  input#playerName {
+    font-size:16px;
+    padding:4px 8px;
+    margin-top:8px;
+    border-radius:6px;
+    border:none;
+  }
+
+  ul {
+    text-align:left;
+    margin:8px 0 0 0;
+    padding-left:18px;
+  }
+</style>
+</head>
+<body>
+
+<div id="tutorial">
+  <div class="card">
+    <h1>Bem-vindo ao CORRIDA DOS ALELOS!</h1>
+    <p>Objetivo: Colete moedas, gere alelos e evolua seu genótipo através da <strong>seleção alélica</strong>!</p>
+    <p><strong>Como jogar:</strong> Toque na tela OU pressione o botão <strong>Pular</strong> para pular.</p>
+    <h3>Tipos de moedas</h3>
+    <ul>
+      <li><span style="color:red">Moeda Vermelha (AA)</span> — reduz a velocidade temporariamente.</li>
+      <li><span style="color:gold">Moeda Amarela (Aa)</span> — aumenta o pulo por alguns segundos.</li>
+      <li><span style="color:black">Moeda Preta (aa)</span> — concede escudo temporário.</li>
+    </ul>
+    <p>A cada <strong>4 moedas coletadas</strong>, você gera um alelo aleatório (A ou a) e pode avançar para o próximo bioma.</p>
+    <p>Seu objetivo final é fixar seus alelos e chegar na Montanha para vencer!</p>
+    <label>Seu nome: <input id="playerName" type="text" maxlength="12" placeholder="Digite seu nome"></label><br>
+    <button id="startBtn">Começar</button>
+  </div>
+</div>
+
+<canvas id="game" aria-label="Canvas do jogo Corrida dos Alelos"></canvas>
+
+<div id="hud">
+  Alelo: <span id="dnaCount">0</span> |
+  Pontuação: <span id="score">0</span> |
+  Evolução: <span id="evolution">1</span> |
+  Bioma: <span id="biomeName">Deserto</span><br>
+  Genótipo: <span id="genotypeDisplay">-</span> |
+  Frequência: <span id="alleleFreq">-</span> |
+  Alelos faltando: <span id="allelesLeft">4</span>
+</div>
+
+<div id="touchControls">
+  <button id="jumpBtn">Pular</button>
+</div>
+
+<script>
+/* ------------------------- Variáveis ------------------------- */
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const dnaCountEl = document.getElementById('dnaCount');
+const scoreEl = document.getElementById('score');
+const evolutionEl = document.getElementById('evolution');
+const biomeNameEl = document.getElementById('biomeName');
+const genotypeEl = document.getElementById('genotypeDisplay');
+const alleleFreqEl = document.getElementById('alleleFreq');
+const allelesLeftEl = document.getElementById('allelesLeft');
+
+const jumpBtn = document.getElementById('jumpBtn');
+const tutorialDiv = document.getElementById('tutorial');
+const startBtn = document.getElementById('startBtn');
+const playerNameInput = document.getElementById('playerName');
+
+let gameStarted = false;
+let gameOver = false;
+let finalGame = false;
+let gameWon = false;
+let messageOverlay = "";
+let showCreditsTimer = 0;
+
+const creditsNames = ["Enzo Freitas","Erick Nill","Evellen Verônica","Rian Almeida","Wagner Ferreira"];
+const creditsSpacing = 40;
+const CREDITS_DURATION = 900; // frames ~15s
+
+let player = {x:100,y:100,w:32,h:32,vy:0,onGround:false,evolution:1,glow:0,shield:0,jumpLong:8};
+let genotype = {A:0, a:0};
+let stableCounter = 0;
+let score = 0;
+let collected = 0;
+let SPEED = 5;
+let obstacleTimer = 0;
+let coinTimer = 0;
+let currentBiome = 0;
+let obstacles = [];
+let coins = [];
+let blackCoinCount = 0;
+const ALELOS_PARA_FIXAR = 4;
+
+/* Biomas */
+const biomes = [
+  {name:"Deserto", bgTop:"#F6E7C3", bgBottom:"#E6CFA0", ground:"#DEB887", effect:{A:-1,a:0}},
+  {name:"Floresta", bgTop:"#BDEFB6", bgBottom:"#2E8B57", ground:"#556B2F", effect:{A:0,a:-1}},
+  {name:"Pântano", bgTop:"#9FBF8F", bgBottom:"#345C3E", ground:"#2E8B57", effect:{A:-1,a:-1}},
+  {name:"Montanha", bgTop:"#DCDCDC", bgBottom:"#A9A9A9", ground:"#808080", effect:{A:0,a:0}}
+];
+
+/* ------------------------- Decorações ------------------------- */
+let decorations = [];
+let decorationTimer = 0;
+
+const decorationsByBiome = {
+  "Deserto": () => ({ type:"cactus", w:30, h:60 }),
+  "Floresta": () => ({ type:"tree", w:40, h:80 }),
+  "Pântano": () => ({ type:"log", w:50, h:20 }),
+  "Montanha": () => null
+};
+
+function spawnDecoration(){
+  const biomeName = biomes[currentBiome].name;
+  const decoFactory = decorationsByBiome[biomeName];
+  if(!decoFactory) return;
+  const deco = decoFactory();
+  if(!deco) return;
+  deco.x = canvas.width + 30;
+  deco.y = canvas.height*0.82 - deco.h;
+  decorations.push(deco);
+}
+
+/* ------------------- Nuvens ------------------- */
+let clouds = [];
+function spawnCloud() {
+  const y = Math.random() * canvas.height * 0.4; 
+  const size = 40 + Math.random() * 60;
+  clouds.push({x: canvas.width + size, y, size, speed: 0.3 + Math.random()*0.5});
+}
+function drawClouds(ctx) {
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  for(const cloud of clouds){
+    ctx.beginPath();
+    ctx.ellipse(cloud.x, cloud.y, cloud.size, cloud.size*0.6, 0, 0, Math.PI*2);
+    ctx.fill();
+    cloud.x -= cloud.speed;
+  }
+  clouds = clouds.filter(c => c.x + c.size > 0); 
+}
+
+/* ------------------- Flocos de neve ------------------- */
+let snowflakes = [];
+function spawnSnowflake() {
+  const x = Math.random() * canvas.width;
+  const y = -10;
+  const size = 2 + Math.random() * 4;
+  const speed = 0.5 + Math.random() * 1;
+  snowflakes.push({x, y, size, speed});
+}
+function drawSnow(ctx) {
+  ctx.fillStyle = 'white';
+  for(const s of snowflakes){
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.size, 0, Math.PI*2);
+    ctx.fill();
+    s.y += s.speed;
+  }
+  snowflakes = snowflakes.filter(s => s.y < canvas.height);
+}
+
+/* ---------- Responsividade ---------- */
+function resizeCanvas(){
+  canvas.width = Math.max(window.innerWidth, 320);
+  canvas.height = Math.max(window.innerHeight*0.72, 320*0.6);
+  player.w = 32;
+  player.h = 32;
+  player.x = Math.round(canvas.width*0.12);
+  player.y = canvas.height*0.82 - player.h;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+/* ------------------------- Controles ------------------------- */
+function playerJump(){
+  if(!gameStarted || gameOver || finalGame) return;
+  if(player.onGround){
+    player.vy = -16 - (player.jumpLong || 8);
+    player.onGround = false;
+  }
+}
+window.addEventListener('keydown', e => {
+  const active = document.activeElement;
+  const isTyping = active.tagName === "INPUT" || active.tagName === "TEXTAREA";
+  if(!isTyping && [' ','ArrowUp','w','W'].includes(e.key)){
+    e.preventDefault();
+    playerJump();
+  }
+});
+
+jumpBtn.addEventListener('mousedown', e => { e.preventDefault(); playerJump(); });
+jumpBtn.addEventListener('touchstart', e => { e.preventDefault(); playerJump(); }, {passive:false});
+canvas.addEventListener('mousedown', ()=>playerJump());
+canvas.addEventListener('touchstart', ()=>playerJump());
+
+/* Start */
+startBtn.addEventListener('click', ()=>{
+  tutorialDiv.style.display = 'none';
+  gameStarted = true;
+  player.name = playerNameInput.value || "Player";
+});
+
+/* ------------------------- Genótipo ------------------------- */
+function updateGenotype(newAllele){
+  if(newAllele) genotype[newAllele] = (genotype[newAllele]||0)+1;
+  const total = genotype.A + genotype.a;
+  genotypeEl.textContent = total===0 ? "-" : (genotype.A===total ? "AA" : (genotype.a===total ? "aa" : "Aa"));
+  alleleFreqEl.textContent = total>0 ? `A=${(genotype.A/total).toFixed(2)} | a=${(genotype.a/total).toFixed(2)}` : "A=0.00 | a=0.00";
+  allelesLeftEl.textContent = Math.max(ALELOS_PARA_FIXAR-total,0);
+}
+
+/* ------------------------- Vitória ------------------------- */
+function checkWin(){
+  if(gameWon) return;
+  if(currentBiome === biomes.length - 1 && (genotype.A + genotype.a) >= ALELOS_PARA_FIXAR){
+    gameWon = true;
+    finalGame = true;
+    messageOverlay = "🎉 Parabéns! Você fixou seus alelos! 🎉";
+    showCreditsTimer = 1;
+    saveHighScore(score, player.name || "Player");
+  }
+}
+
+/* ------------------------- Spawn ------------------------- */
+function spawnObstacle(){
+  const w = Math.max(18, Math.round(canvas.width*(0.03 + Math.random()*0.03)));
+  const h = Math.max(20, Math.round(canvas.height*(0.08 + Math.random()*0.08)));
+  obstacles.push({x:canvas.width+20, y:canvas.height*0.82-h, w, h});
+}
+function spawnCoin(){
+  const y = canvas.height*0.82 - Math.round(canvas.height*(0.12 + Math.random()*0.25));
+  const r = Math.max(8, Math.round(canvas.width*0.025));
+  let type = "red";
+  if(Math.random()<0.18 && blackCoinCount<4){ type="black"; blackCoinCount++; }
+  else if(Math.random()<0.5) type="yellow";
+  coins.push({x:canvas.width+30, y: y, r, type, collected:false});
+}
+
+/* ------------------------- Update ------------------------- */
+function update(){
+  if(!gameStarted) return;
+
+  if(gameOver || finalGame){
+    showCreditsTimer++;
+    if(showCreditsTimer>CREDITS_DURATION){ resetGame(); }
+    return;
+  }
+
+  score++;
+  if(score%1200===0) SPEED+=0.15;
+
+  player.vy += 0.8;
+  player.y += player.vy;
+  player.onGround = false;
+  if(player.y + player.h >= canvas.height*0.82){
+    player.y = canvas.height*0.82 - player.h;
+    player.vy = 0;
+    player.onGround = true;
+  }
+
+  for(const o of obstacles){
+    if(player.x + player.w > o.x && player.x < o.x + o.w && player.y + player.h > o.y && player.y < o.y + o.h){
+      const playerBottom = player.y + player.h;
+      const playerPrevBottom = player.y + player.h - player.vy;
+      const obstacleTop = o.y;
+
+      if(playerPrevBottom <= obstacleTop && player.vy > 0){
+        player.y = obstacleTop - player.h;
+        player.vy = -8;
+        player.onGround = true;
+      } else {
+        if(!player.shield){
+          gameOver = true;
+          messageOverlay = "Não houve fixação";
+          showCreditsTimer = 0;
+          saveHighScore(score, player.name || "Player");
+        }
+      }
+    }
+  }
+
+  obstacleTimer++;
+  if(obstacleTimer > Math.max(120, 180 - Math.floor(score/2000))){
+    spawnObstacle();
+    obstacleTimer = 0;
+  }
+
+  coinTimer++;
+  if(coinTimer>Math.max(150,200-Math.floor(score/2000))){ spawnCoin(); coinTimer=0; }
+
+  for(let i=obstacles.length-1;i>=0;i--){ obstacles[i].x-=SPEED; if(obstacles[i].x+obstacles[i].w<-40) obstacles.splice(i,1); }
+
+  for(let i=coins.length-1;i>=0;i--){
+    const c=coins[i];
+    c.x-=SPEED;
+    if(!c.collected){
+      const dx=(player.x+player.w/2)-c.x; const dy=(player.y+player.h/2)-c.y;
+      if(Math.sqrt(dx*dx+dy*dy)<c.r+player.w/2){
+        c.collected=true; collected++; dnaCountEl.textContent=collected;
+        if(collected%ALELOS_PARA_FIXAR===0){
+          const newAllele = Math.random()<0.5?"A":"a";
+          updateGenotype(newAllele);
+          if(currentBiome<biomes.length-1) currentBiome++;
+          checkWin();
+        }
+        switch(c.type){
+          case "red": SPEED=Math.max(2,SPEED-1.6); setTimeout(()=>SPEED+=1.6,4500); break;
+          case "yellow": player.jumpLong = 8; setTimeout(()=>player.jumpLong=0,4800); break;
+          case "black": player.shield = 15*60; break;
+        }
+        player.glow = 22;
+      }
+    }
+    if(c.x+c.r<-40) coins.splice(i,1);
+  }
+
+  /* Decorações */
+  decorationTimer++;
+  if(decorationTimer > 220){
+    spawnDecoration();
+    decorationTimer = 0;
+    if(Math.random() < 0.5) spawnCloud();
+  }
+
+  if(currentBiome === 3 && Math.random() < 0.5) spawnSnowflake();
+
+  for(let i=decorations.length-1;i>=0;i--){ decorations[i].x -= SPEED * 0.7; if(decorations[i].x + decorations[i].w < -40) decorations.splice(i,1); }
+
+  if(player.glow>0) player.glow--; if(player.shield>0) player.shield--;
+
+  scoreEl.textContent = score;
+  evolutionEl.textContent = player.evolution;
+  biomeNameEl.textContent = biomes[currentBiome].name;
+}
+
+/* ------------------------- Top 5 Scores ------------------------- */
+function saveHighScore(score, playerName) {
+  let highScores = JSON.parse(localStorage.getItem('topScores')) || [];
+  highScores.push({name: playerName, score: score});
+  highScores.sort((a,b) => b.score - a.score);
+  highScores = highScores.slice(0,5);
+  localStorage.setItem('topScores', JSON.stringify(highScores));
+}
+function getHighScores() { return JSON.parse(localStorage.getItem('topScores')) || []; }
+function drawHighScores(ctx){
+  const highScores = getHighScores();
+  ctx.fillStyle = "white";
+  ctx.font = `${Math.round(canvas.width*0.03)}px Arial`;
+  ctx.textAlign = "right";
+  const padding = 20;
+  ctx.fillText(" Top 5", canvas.width - padding, padding);
+  highScores.forEach((s,i)=>{
+    ctx.fillText(`${i+1}. ${s.name} - ${s.score}`, canvas.width - padding, padding + (i+1)*40);
+  });
+}
+
+/* ------------------------- Draw ------------------------- */
+function draw(){
+  if(!gameStarted) return;
+
+  const b = biomes[currentBiome];
+
+  // Céu gradiente
+  const grad = ctx.createLinearGradient(0,0,0,canvas.height);
+  grad.addColorStop(0,b.bgTop);
+  grad.addColorStop(1,b.bgBottom);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  drawClouds(ctx);
+  if(currentBiome === 3) drawSnow(ctx);
+
+  ctx.fillStyle = b.ground;
+  ctx.fillRect(0,canvas.height*0.82,canvas.width,canvas.height*0.18);
+
+  // Decorações
+  for(const d of decorations){
+    switch(d.type){
+      case "cactus":
+        ctx.fillStyle = "green";
+        ctx.fillRect(d.x, d.y, d.w, d.h);
+        ctx.fillStyle = "darkgreen";
+        ctx.fillRect(d.x+6, d.y+10, 8, d.h-20);
+        break;
+      case "tree":
+        ctx.fillStyle = "saddlebrown";
+        ctx.fillRect(d.x+10, d.y+30, 20, 50);
+        ctx.fillStyle = "darkgreen";
+        ctx.beginPath();
+        ctx.arc(d.x+20, d.y+20, 40, 0, Math.PI*2);
+        ctx.fill();
+        break;
+      case "log":
+        ctx.fillStyle = "gray";
+        ctx.fillRect(d.x, d.y+10, d.w, d.h);
+        ctx.strokeStyle = "black";
+        ctx.strokeRect(d.x, d.y+10, d.w, d.h);
+        break;
+    }
+  }
+
+  // Obstáculos
+  ctx.fillStyle = "#8B0000";
+  for(const o of obstacles){
+    ctx.fillRect(o.x,o.y,o.w,o.h);
+    ctx.fillStyle="rgba(0,0,0,0.12)";
+    ctx.fillRect(o.x+2,o.y+o.h*0.85,o.w*0.9,o.h*0.15);
+    ctx.fillStyle="#8B0000";
+  }
+
+  // Moedas
+  for(const c of coins){
+    if(c.collected) continue;
+    ctx.beginPath();
+    ctx.arc(c.x,c.y,c.r,0,Math.PI*2);
+    ctx.fillStyle=c.type==="red"?"red":c.type==="yellow"?"gold":c.type==="black"?"black":"silver";
+    ctx.fill();
+    ctx.lineWidth=1;
+    ctx.strokeStyle="rgba(0,0,0,0.5)";
+    ctx.stroke();
+  }
+
+  // Player
+  ctx.fillStyle="#00BFFF";
+  ctx.fillRect(player.x,player.y,player.w,player.h);
+  if(player.glow>0){ ctx.strokeStyle="rgba(255,255,255,0.9)"; ctx.lineWidth=player.w*0.12; ctx.strokeRect(player.x-3,player.y-3,player.w+6,player.h+6);}
+  if(player.shield>0){ ctx.strokeStyle="rgba(0,0,0,0.9)"; ctx.lineWidth=player.w*0.12; ctx.strokeRect(player.x-6,player.y-6,player.w+12,player.h+12); }
+
+  if((gameOver || gameWon) && messageOverlay){
+    ctx.fillStyle="rgba(0,0,0,0.6)";
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle=gameWon ? "gold" : "red";
+    ctx.font=`${Math.round(canvas.width*0.07)}px Arial`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(messageOverlay, canvas.width/2, canvas.height/2);
+  }
+
+  if((gameOver || finalGame) && showCreditsTimer>0){
+    ctx.fillStyle="black";
+    ctx.font=`20px Arial`;
+    for(let i=0;i<creditsNames.length;i++){
+      const y = canvas.height - (showCreditsTimer - i*creditsSpacing);
+      if(y<0 || y>canvas.height) continue;
+      const tw=ctx.measureText(creditsNames[i]).width;
+      ctx.fillText(creditsNames[i],canvas.width/2-tw/2,y);
+    }
+  }
+
+  drawHighScores(ctx);
+}
+
+/* Loop */
+function loop(){ update(); draw(); requestAnimationFrame(loop); }
+
+/* Reset */
+function resetGame(){
+  player={x:100,y:100,w:32,h:32,vy:0,onGround:false,evolution:1,glow:0,shield:0,jumpLong:0,name:player.name};
+  genotype={A:0,a:0};
+  stableCounter=0; score=0; collected=0; SPEED=4; obstacleTimer=0; coinTimer=0;
+  obstacles=[]; coins=[]; blackCoinCount=0; currentBiome=0;
+  decorations=[]; clouds=[]; snowflakes=[];
+  gameOver=false; finalGame=false; gameWon=false; messageOverlay=""; showCreditsTimer=0;
+  dnaCountEl.textContent=collected;
+  scoreEl.textContent=score;
+  evolutionEl.textContent=player.evolution;
+  genotypeEl.textContent="-";
+  alleleFreqEl.textContent="-";
+  allelesLeftEl.textContent=ALELOS_PARA_FIXAR;
+}
+
+/* Clique para reiniciar */
+canvas.addEventListener('click', ()=>{ if(gameOver || finalGame) resetGame(); });
+canvas.addEventListener('touchend', ()=>{ if(gameOver || finalGame) resetGame(); }, {passive:true});
+
+loop();
+</script>
+</body>
+</html>
